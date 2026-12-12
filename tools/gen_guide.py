@@ -36,6 +36,21 @@ def fmt(n) -> str:
         return str(n)
 
 
+def times_cell(v) -> str:
+    """출발 시각 목록 → "08:00 · 13:40" ([[시각, 도착시각], ...] 형태도 처리)."""
+    if not isinstance(v, list):
+        return "" if v is None else str(v)
+    out = []
+    for x in v:
+        if isinstance(x, (list, tuple)) and x:
+            out.append(str(x[0]))
+        elif isinstance(x, dict):
+            out.append(str(x.get("t") or ""))
+        else:
+            out.append(str(x))
+    return " · ".join(t for t in out if t)
+
+
 def slug_id(i: int) -> str:
     return f"g{i}"
 
@@ -214,6 +229,18 @@ def load_data(repo: Path) -> dict:
             for p in arr:
                 if p.get("g") in ("clinic", "pharm") and (p.get("n"), p.get("addr")) not in have:
                     data.setdefault("places", []).append(p)
+    # DATA.bus 가 비어 있고 페이지가 터미널·시외버스 상수를 따로 두는 사이트(고양 등)는
+    # 그 상수를 읽어 버스 자료로 쓴다 — guide/bus 가 실제 수록분과 어긋나지 않게.
+    if not data.get("bus"):
+        bus = {}
+        ti = _extract_object(src, "const TERM_INFO") if "const TERM_INFO =" in src else None
+        if isinstance(ti, dict):
+            bus["TERM_INFO"] = ti
+        tr = _extract_array(src, "TERM_ROUTES")
+        if tr:
+            bus["TERM_ROUTES"] = tr
+        if bus:
+            data["bus"] = bus
     return data
 
 
@@ -1650,9 +1677,11 @@ def _routes_sections(bus):
         rows = []
         for r in tr:
             rows.append([r.get("dest"), r.get("kind"), r.get("fare"), r.get("dur"),
-                         (" · ".join(r.get("times")) if isinstance(r.get("times"), list) else r.get("first")),
+                         times_cell(r.get("times")) or r.get("first"),
                          r.get("count") or (len(r["times"]) if isinstance(r.get("times"), list) else ""), r.get("note")])
-        secs.append(("시외·고속 노선 시간표", "터미널에서 출발하는 노선별 시각입니다.",
+        kinds = [k for k in ("시외", "고속", "공항", "기차") if any(k in str(r.get("kind") or "") for r in tr)]
+        head_kind = "·".join(kinds) if kinds else "시외·고속"
+        secs.append((f"{head_kind} 노선 시간표", "터미널(역)에서 출발하는 노선별 시각입니다.",
                      _table(["행선지", "구분", "요금", "소요", "출발 시각", "횟수", "비고"], rows)))
     b = bus.get("BUS") if isinstance(bus.get("BUS"), dict) else {}
     sh = [x for x in (b.get("sunhwan") or []) if isinstance(x, dict)]
@@ -1772,9 +1801,11 @@ def build_bus_page(site: Site, tabs: list):
     rs = [r for r in (rj.get("routes") or []) if isinstance(r, dict)]
     total_stops = sum(len(c.get("stops") or []) for r in rs for c in (r.get("cs") or []) if isinstance(c, dict))
     has_time = any((r.get("first") or r.get("last")) for r in rs)
+    bus = site.bus if isinstance(site.bus, dict) else {}
+    term = [r for r in (bus.get("TERM_ROUTES") or []) if isinstance(r, dict)]
     heads = " ".join(t for t, _n, _h in secs)
-    has_inter = any(w in heads for w in ("시외", "고속", "터미널", "공항", "여객선"))
-    has_train = any(w in heads for w in ("기차", "열차", "코레일"))
+    has_inter = bool(term) or any(w in heads for w in ("시외", "고속", "공항", "여객선"))
+    has_train = any(w in heads for w in ("기차", "열차", "KTX")) or any("기차" in str(r.get("kind") or "") for r in term)
 
     what = []
     if rs:
@@ -1783,10 +1814,10 @@ def build_bus_page(site: Site, tabs: list):
         what.append(f"정류장 {fmt(total_stops)}곳")
     if has_time:
         what.append("첫차·막차")
-    if has_inter:
-        what.append("시외·고속버스")
+    if term:
+        what.append("시외·고속·공항버스")
     if has_train:
-        what.append("기차")
+        what.append("KTX·기차")
     what_txt = " · ".join(what) if what else "버스 노선"
 
     title = f"{site.label} 버스노선표 — {what_txt} | {site.label} 생활정보"
@@ -1801,10 +1832,9 @@ def build_bus_page(site: Site, tabs: list):
             d += "노선마다 카카오맵 노선 보기 링크를 달아 정류장과 실시간 위치를 지도에서 볼 수 있습니다. "
         if has_time:
             d += "첫차·막차는 기점 출발 시각입니다. "
-    if has_inter:
-        d += "시외·고속버스 행선지와 출발 시각도 함께 실었습니다. "
-    if has_train:
-        d += "기차 시간표도 함께 실었습니다. "
+    if term:
+        kinds = [k for k in ("시외", "고속", "공항", "기차") if any(k in str(r.get("kind") or "") for r in term)]
+        d += f"터미널·역에서 출발하는 {'·'.join(kinds) if kinds else '시외·고속'} 노선 {fmt(len(term))}개의 행선지·요금·출발 시각도 함께 실었습니다. "
     if not (has_inter or has_train):
         d += (f"{site.label} 시외·고속버스와 기차 시간표는 아직 싣지 않았습니다. "
               "시외버스는 출발 터미널 홈페이지나 교통 앱에서 확인하세요.")
