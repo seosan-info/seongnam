@@ -304,34 +304,58 @@ def routes_json_sections(rj) -> list:
     if not rj or not rj.get("routes"):
         return []
     rs = rj["routes"]
+    has_time = any((r.get("first") or r.get("last")) for r in rs if isinstance(r, dict))
+    total_stops = 0
+    for r in rs:
+        for c in (r.get("cs") or []):
+            if isinstance(c, dict):
+                total_stops += len(c.get("stops") or [])
     rows = []
     for r in rs:
         cs = [c for c in (r.get("cs") or []) if isinstance(c, dict)]
-        f0 = cs[0].get("f") if cs else r.get("from")
-        t0 = cs[0].get("t") if cs else r.get("to")
+        f0 = (cs[0].get("f") if cs else r.get("from")) or ""
+        t0 = (cs[0].get("t") if cs else r.get("to")) or ""
         nst = sum(len(c.get("stops") or []) for c in cs)
-        rows.append([r.get("no"), r.get("type"), r.get("first") if r.get("first") else f0,
-                     r.get("last") if r.get("last") else t0, nst])
-    note = "노선 " + fmt(len(rs)) + "개와 정류장 " + fmt(sum(x[4] for x in rows)) + "곳입니다."
+        row = [r.get("no"), r.get("type"), f0, t0]
+        if has_time:
+            row += [r.get("first") or "-", r.get("last") or "-"]
+        if total_stops:
+            row.append(nst)
+        rows.append(row)
+    note = "노선 " + fmt(len(rs)) + "개"
+    if total_stops:
+        note += "와 정류장 " + fmt(total_stops) + "곳"
+    note += "입니다."
     if rj.get("updated"):
         note += f" 자료 기준 {rj['updated']}."
     if rj.get("source"):
         note += f" 출처: {rj['source']}."
-    head = ["노선", "종류", "기점", "종점", "정류장"]
+    if has_time:
+        note += " 첫차·막차는 기점 출발 시각입니다."
+    if not total_stops:
+        note += " 정류장별 경유 순서는 출처 자료에 없어 싣지 않았고, 노선마다 카카오맵 노선 보기 링크를 달았습니다."
+    head = ["노선", "종류", "기점", "종점"] + (["첫차", "막차"] if has_time else []) + (["정류장"] if total_stops else [])
     html = _table(head, rows)
-    # 노선별 정류장 순서
-    det = ['<h3>노선별 정류장 순서</h3>']
+    if total_stops:
+        det = ['<h3>노선별 정류장 순서</h3>']
+        for r in rs:
+            cs = [c for c in (r.get("cs") or []) if isinstance(c, dict)]
+            det.append(f'<p class="nm" style="margin-top:12px">{esc(r.get("no"))}번 <span class="meta">{esc(r.get("type") or "")}</span></p>')
+            for c in cs:
+                stops = [st[0] for st in (c.get("stops") or []) if isinstance(st, list) and st]
+                if not stops:
+                    continue
+                det.append(f'<p class="desc"><b>{esc(c.get("f") or "")} → {esc(c.get("t") or "")}</b> ({fmt(len(stops))}개 정류장) — {esc(" · ".join(stops))}</p>')
+            if r.get("k"):
+                det.append(f'<p class="links"><a href="{esc(r["k"])}" target="_blank" rel="nofollow noopener">카카오맵 노선 보기</a></p>')
+        return [("시내버스 노선 목록", note, html), ("노선별 정류장", "", "\n".join(det))]
+    det = ['<h3>노선별 노선 보기</h3>',
+           '<p class="desc">정류장 순서 대신 노선마다 카카오맵 링크를 달았습니다. 지도에서 정류장과 실시간 위치를 볼 수 있습니다.</p>']
     for r in rs:
-        cs = [c for c in (r.get("cs") or []) if isinstance(c, dict)]
-        det.append(f'<p class="nm" style="margin-top:12px">{esc(r.get("no"))}번 <span class="meta">{esc(r.get("type") or "")}</span></p>')
-        for c in cs:
-            stops = [st[0] for st in (c.get("stops") or []) if isinstance(st, list) and st]
-            if not stops:
-                continue
-            det.append(f'<p class="desc"><b>{esc(c.get("f") or "")} → {esc(c.get("t") or "")}</b> ({fmt(len(stops))}개 정류장) — {esc(" · ".join(stops))}</p>')
         if r.get("k"):
-            det.append(f'<p class="links"><a href="{esc(r["k"])}" target="_blank" rel="nofollow noopener">카카오맵 노선 보기</a></p>')
-    return [("시내버스 노선 목록", note, html), ("노선별 정류장", "", "\n".join(det))]
+            det.append(f'<p class="nm" style="margin-top:10px">{esc(r.get("no"))}번 <span class="meta">{esc(r.get("type") or "")}</span> '
+                       f'<a href="{esc(r["k"])}" target="_blank" rel="nofollow noopener">카카오맵 노선 보기</a></p>')
+    return [("시내버스 노선 목록", note, html), ("노선별 노선 보기", "", "\n".join(det))]
 
 
 def has_bus(bus) -> bool:
@@ -1744,11 +1768,49 @@ def _routes_sections(bus):
 def build_bus_page(site: Site, tabs: list):
     path = "guide/bus/"
     secs = _routes_sections(site.bus) + routes_json_sections(site.routes_json)
-    title = f"{site.label} 버스 시간표 — 시내버스 실시간 도착·첫차 막차·시외버스 요금 | {site.label} 생활정보"
-    desc = (f"{site.label} 시내버스 시간표와 실시간 도착, 첫차·막차, 시외·고속버스 행선지별 출발 시각과 요금을 정리했습니다. "
-            f"버스 탈 때 바로 찾아볼 수 있게 표로 옮겼습니다.")
-    h1 = f"{site.label} 버스노선표 — 시내버스·시외버스 시간표"
-    lead = f"{site.label}에서 타는 시내버스 노선과 정류장, 시외·고속버스 시간표입니다. 노선·경유지·첫차·막차·요금을 표로 정리했습니다."
+    rj = site.routes_json or {}
+    rs = [r for r in (rj.get("routes") or []) if isinstance(r, dict)]
+    total_stops = sum(len(c.get("stops") or []) for r in rs for c in (r.get("cs") or []) if isinstance(c, dict))
+    has_time = any((r.get("first") or r.get("last")) for r in rs)
+    heads = " ".join(t for t, _n, _h in secs)
+    has_inter = any(w in heads for w in ("시외", "고속", "터미널", "공항", "여객선"))
+    has_train = any(w in heads for w in ("기차", "열차", "코레일"))
+
+    what = []
+    if rs:
+        what.append(f"시내버스 {fmt(len(rs))}개 노선")
+    if total_stops:
+        what.append(f"정류장 {fmt(total_stops)}곳")
+    if has_time:
+        what.append("첫차·막차")
+    if has_inter:
+        what.append("시외·고속버스")
+    if has_train:
+        what.append("기차")
+    what_txt = " · ".join(what) if what else "버스 노선"
+
+    title = f"{site.label} 버스노선표 — {what_txt} | {site.label} 생활정보"
+    d = ""
+    if rs:
+        d = (f"{site.label} 시내버스 {fmt(len(rs))}개 노선의 기점·종점"
+             + (f"과 정류장 {fmt(total_stops)}곳을 노선별 순서대로" if total_stops else "을")
+             + " 표로 정리했습니다. ")
+        if total_stops:
+            d += "노선마다 지나는 정류장 이름을 순서대로 적었습니다. "
+        else:
+            d += "노선마다 카카오맵 노선 보기 링크를 달아 정류장과 실시간 위치를 지도에서 볼 수 있습니다. "
+        if has_time:
+            d += "첫차·막차는 기점 출발 시각입니다. "
+    if has_inter:
+        d += "시외·고속버스 행선지와 출발 시각도 함께 실었습니다. "
+    if has_train:
+        d += "기차 시간표도 함께 실었습니다. "
+    if not (has_inter or has_train):
+        d += (f"{site.label} 시외·고속버스와 기차 시간표는 아직 싣지 않았습니다. "
+              "시외버스는 출발 터미널 홈페이지나 교통 앱에서 확인하세요.")
+    h1 = f"{site.label} 버스노선표 — {what_txt}"
+    desc = d
+    lead = d
     body = []
     for t, note, html in secs:
         body.append(f"<h2>{esc(t)}</h2>")
