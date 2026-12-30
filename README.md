@@ -3,9 +3,9 @@
 경기도 성남시(수정구·중원구·분당구) 생활정보를 한 장에 모은 정적 사이트입니다.
 `seosan-info` 지역 생활정보 사이트 공통 구조(9개 탭 · 2026-12-12 슬림화 UI)를 그대로 따릅니다.
 
-- 주소(개통 후): `https://seosan-info.github.io/seongnam/`
+- 주소(개통 후): `https://today-local.com/seongnam/`
 - 상단 허브: `/gyeonggi/?me=1` (경기도 통합생활정보)
-- 맨 위 띠배너: `https://seosan-info.github.io/hotdeal/` (`data-hotdeal-topbar="1"`)
+- 맨 위 띠배너: `https://today-local.com/hotdeal/` (`data-hotdeal-topbar="1"`)
 
 ## 탭과 수록량 (2026-12-12 기준)
 
